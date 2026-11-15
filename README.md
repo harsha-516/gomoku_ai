@@ -7,15 +7,7 @@ Alpha-Beta Pruning**, plus an advanced **Iterative Deepening + Transposition Tab
 benchmark compares them on playing strength, decision time, search depth and number of game states
 evaluated.
 
-**Team:** Harsha Anvitha (240469) · Himanshi (240475) · Ketan (240510)
-
 ---
-
-## 🙏 Acknowledgements & Contributions
-
-This project builds on an earlier Gomoku project by a senior
-([karthik14344/Gomuku](https://github.com/karthik14344/Gomuku)), which provided the Tkinter GUI,
-Player vs Player mode, move suggestions and the rule-based / XGBoost post-game coaches.
 
 **Our contributions:**
 - A new AI engine (`agents.py`): separate Random, Rule-Based, Minimax and Alpha-Beta agents, an
