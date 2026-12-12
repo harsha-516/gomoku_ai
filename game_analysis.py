@@ -88,11 +88,14 @@ def analyze_game(moves: List[Dict], perspective: str, size: int = 15) -> Dict:
     events: List[Dict] = []
     qualities: List[float] = []
     opp = other(perspective)
+    winner = None  # colour that completed five with the last move, if any
 
     for i, m in enumerate(moves, start=1):
         mover, r, c = m["player"], int(m["row"]), int(m["col"])
         if state[r][c] is not None:
             raise ValueError(f"move {i} plays on an occupied cell {_cell(r, c)}")
+        if i == len(moves) and makes_five(state, r, c, mover):
+            winner = mover
 
         if mover == perspective:
             qualities.append(move_quality(state, r, c, mover))
@@ -155,7 +158,18 @@ def analyze_game(moves: List[Dict], perspective: str, size: int = 15) -> Dict:
     grade, grade_words = grade_for(accuracy)
     # stars never contradict the grade: A/A+ allow 3, B/C allow 2, D allows 1
     stars = min(stars, {"A+": 3, "A": 3, "B": 2, "C": 2}.get(grade, 1))
+    result = "draw" if winner is None else ("win" if winner == perspective else "loss")
+    # the move that lost the game: the last time this player could have stopped the opponent's five
+    losing_move = None
+    if result == "loss":
+        stoppable = [e for e in events if e["type"] in ("missed_block", "missed_defence")]
+        if stoppable:
+            e = stoppable[-1]
+            losing_move = {"move_no": e["move_no"], "cell": e["cell"], "better": e["better"], "type": e["type"],
+                           "text": e["text"]}
     return {
+        "result": result,
+        "losing_move": losing_move,
         "accuracy": round(accuracy, 1),
         "grade": grade,
         "grade_words": grade_words,

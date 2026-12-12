@@ -174,3 +174,37 @@ def test_analyze_and_save_with_board_size(client, tmp_path):
     assert client.post("/api/analyze", json={"moves": moves, "perspective": "black", "size": 9}).status_code == 200
     assert client.post("/api/analyze", json={"moves": moves, "perspective": "black", "size": 7}).status_code == 400
     assert client.post("/api/save", json={"moves": moves, "size": 9, "mode": "level2"}).status_code == 200
+
+
+def test_analysis_names_the_losing_move():
+    moves = []
+    for i in range(4):  # black makes four, white ignores it, black completes five
+        moves.append({"player": "black", "row": 7, "col": 3 + i})
+        moves.append({"player": "white", "row": 0, "col": i * 2})
+    moves.append({"player": "black", "row": 7, "col": 7})
+    black, white = analyze_game(moves, "black"), analyze_game(moves, "white")
+    assert (black["result"], black["losing_move"]) == ("win", None)
+    assert white["result"] == "loss"
+    assert white["losing_move"]["type"] == "missed_block"
+    assert white["losing_move"]["move_no"] == 8
+    assert analyze_game(moves[:-1], "white")["result"] == "draw"  # unfinished game: no winner
+
+
+def test_coach_endpoint_judges_good_and_bad_moves(client):
+    # black has an open three on row 7; white has two stones below it
+    b = board([(7, 4, "black"), (7, 5, "black"), (7, 6, "black"), (8, 4, "white"), (8, 5, "white")])
+    good = client.post("/api/coach", json={"board": b, "color": "black", "move": [7, 7]}).get_json()
+    assert good["verdict"] in ("great", "good") and good["better"] is None and good["text"]
+    bad = client.post("/api/coach", json={"board": b, "color": "black", "move": [0, 0]}).get_json()
+    assert bad["verdict"] in ("warning", "mistake") and bad["text"]
+    assert len(bad["better"]) == 2 and bad["better_cell"]          # the better square the UI highlights
+    for d in (good, bad):
+        assert {"verdict", "quality", "text", "better", "better_cell"} <= d.keys()
+    # an occupied square is rejected
+    assert client.post("/api/coach", json={"board": b, "color": "black", "move": [7, 4]}).status_code == 400
+
+
+def test_coach_bar_sits_beside_the_controls_not_under_the_board():
+    # regression: the feedback used to render below the board, off-screen on a normal window
+    html = open(os.path.join(os.path.dirname(__file__), "..", "web", "index.html"), encoding="utf8").read()
+    assert html.index('id="coachOn"') < html.index('id="coachBar"') < html.index('id="moveList"')

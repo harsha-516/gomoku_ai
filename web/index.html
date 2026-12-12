@@ -6,10 +6,7 @@
   <meta name="theme-color" content="#10294d">
   <script>try{if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&!sessionStorage.getItem('g-intro')){document.documentElement.classList.add('intro');setTimeout(function(){document.documentElement.classList.remove('intro')},8000)}}catch(e){}</script>
   <title>Gomoku</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
-  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"></noscript>
+  <link rel="preload" href="vendor/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%2310294d'/><circle cx='36' cy='50' r='20' fill='%230a0f1a' stroke='%232a4a73' stroke-width='3'/><circle cx='64' cy='50' r='20' fill='%23eef4f7'/></svg>">
 </head>
@@ -183,7 +180,6 @@
             <svg id="board" viewBox="0 0 640 640" role="grid" aria-label="Gomoku board"></svg>
             <div class="paused-cover" id="pausedCover" hidden></div>
           </div>
-          <div class="coach-bar" id="coachBar" hidden></div>
         </div>
 
         <aside class="side">
@@ -209,6 +205,7 @@
               <button class="ctl primary" id="newBtn">New game</button>
             </div>
             <label class="check coach-toggle"><input type="checkbox" id="coachOn" checked> Coach me after every move</label>
+            <div class="coach-bar" id="coachBar" role="status" aria-live="polite" hidden></div>
           </section>
 
           <section class="side-sec">
@@ -579,6 +576,10 @@
         <button class="big-btn ghost" id="reviewBtn">See the board</button>
         <button class="big-btn ghost" id="menuBtn">Menu</button>
       </div>
+      <div class="rp-head" id="modalTabs" hidden>
+        <p class="rp-compare" id="modalCompare"></p>
+        <div class="rp-tabs" id="modalTabBar" role="tablist" aria-label="Analysis for each player"></div>
+      </div>
       <div class="ai-rating" id="modalRating" hidden></div>
       <div class="smart-next" id="modalSmart" hidden></div>
       <div class="learned" id="modalLearned" hidden></div>
@@ -591,11 +592,11 @@
     <div class="modal-card small-card">
       <h2 id="playerTitle">Who's playing?</h2>
       <p>Your name is used for your rating and the scoreboard on this computer.</p>
-      <input id="playerName" class="text-input" maxlength="20" placeholder="Your name" autocomplete="off">
+      <input id="playerName" class="text-input" maxlength="20" placeholder="Your name" autocomplete="off" aria-describedby="playerError">
+      <p class="field-error" id="playerError" role="alert" hidden>Please enter your name to continue.</p>
       <div class="avatar-pick" id="avatarPick" role="radiogroup" aria-label="Choose an avatar"></div>
       <div class="modal-buttons">
         <button class="big-btn primary" id="playerSave">Let's go!</button>
-        <button class="big-btn ghost" id="playerSkip">Play as guest</button>
       </div>
     </div>
   </div>

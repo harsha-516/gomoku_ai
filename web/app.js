@@ -295,13 +295,13 @@ class BoardView {
     await sleep(list.length === 1 ? 700 : 420);
   }
   clearThinking() { this.overlay.querySelectorAll(".thinking-layer").forEach((e) => e.remove()); }
-  flashCoach(r, c, ms = 3500) {
-    // the coach points at a better square for a moment
-    this.overlay.querySelectorAll(".coach-mark").forEach((e) => e.remove());
+  clearCoach() { this.overlay.querySelectorAll(".coach-mark").forEach((e) => e.remove()); }
+  flashCoach(r, c) {
+    // the coach points at a better square; it stays until the player's next move
+    this.clearCoach();
     const [x, y] = this.xy(r, c), g = this.el("g", { class: "coach-mark" }, this.overlay);
     this.el("circle", { cx: x, cy: y, r: 17 }, g);
     this.el("text", { x, y: y + 5, "text-anchor": "middle" }, g).textContent = "\u2605";
-    setTimeout(() => g.remove(), ms);
   }
   marks(cells, cls, label = "") {
     const g = this.el("g", { class: cls }, this.overlay);
@@ -593,6 +593,7 @@ const Game = {
     if (!this.isHumanTurn()) { if (this.busy) toast("Wait for the engine to move."); return; }
     if (this.board[r][c]) { Sound.oops(); return; }
     const before = this.board.map((row) => row.slice()), mover = this.turn;
+    Coach.clear();   // last move's feedback goes away as soon as you move again
     this.place(r, c, this.turn);
     if ($("coachOn").checked) Coach.judge(before, mover, r, c, this.gen);
   },
@@ -697,7 +698,7 @@ const Game = {
 
     $("modalFace").textContent = face; $("modalTitle").textContent = title; $("modalSub").textContent = sub;
     $("modalStars").innerHTML = ""; $("modalReport").innerHTML = "<p>The AI is grading your game…</p>";
-    $("modalRating").hidden = true; $("modalSmart").hidden = true;
+    $("modalRating").hidden = true; $("modalSmart").hidden = true; $("modalTabs").hidden = true;
     const isLevel = this.levelIdx !== null, nextIdx = isLevel ? this.levelIdx + 1 : null;
     $("nextLevelBtn").hidden = !(isLevel && humanWon && nextIdx < LEVELS.length);
     $("againBtn").textContent = isLevel && !humanWon ? "Try again" : "Play again";
@@ -712,41 +713,77 @@ const Game = {
     api("/api/save", { mode: modeName, winner, moves: this.moves, size: this.size, started_at: this.started, black, white })
       .catch((e) => console.error(e));
 
-    const perspective = this.mode === "friend" ? (winner === "white" ? "white" : "black") : this.human;
-    const who = this.mode === "friend" ? (perspective === "black" ? "Player 1" : "Player 2") : "you";
+    // analyse both players: one /api/result call for the signed-in human (also records the rating), the rest via /api/analyze
+    const players = this.reportPlayers(), humanColor = this.mode === "ai" ? this.human : null;
     const me = Player.get();
     try {
-      let a, rating = null;
-      if (this.mode === "ai" && me) {
-        const r = await api("/api/result", {
-          player: me.name, avatar: me.avatar, level: this.level, human_color: this.human, winner,
-          moves: this.moves, size: this.size, duration_s: this.elapsed, mode: isLevel ? `level${this.levelIdx + 1}` : "quick",
-        });
-        a = r.analysis; rating = r.rating;
-        renderSmartNext(r.smart_match);
-        Player.cacheRating(rating);
-      } else {
-        a = await api("/api/analyze", { moves: this.moves, perspective, size: this.size });
-      }
-      this.renderReport(a, who);
-      renderGameRating(a, rating, who);
-      if (isLevel && humanWon) Progress.complete(this.levelIdx, a.stars);
+      const analyses = {};
+      let rating = null;
+      const jobs = players.map(async (p) => {
+        if (p.color === humanColor) {
+          const r = await api("/api/result", {
+            player: me.name, avatar: me.avatar, level: this.level, human_color: this.human, winner,
+            moves: this.moves, size: this.size, duration_s: this.elapsed, mode: isLevel ? `level${this.levelIdx + 1}` : "quick",
+          });
+          analyses[p.color] = r.analysis; rating = r.rating;
+          renderSmartNext(r.smart_match);
+          Player.cacheRating(rating);
+        } else {
+          analyses[p.color] = await api("/api/analyze", { moves: this.moves, perspective: p.color, size: this.size });
+        }
+      });
+      await Promise.all(jobs);
+      this.renderAnalysis(players, analyses, rating, winner === "draw" ? "black" : winner);
+      if (isLevel && humanWon) Progress.complete(this.levelIdx, analyses[this.human].stars);
     } catch (err) {
-      $("modalReport").innerHTML = "<p>Game analysis is not available right now.</p>"; console.error(err);
+      $("modalTabs").hidden = true; $("modalReport").innerHTML = "<p>Game analysis is not available right now.</p>"; console.error(err);
       if (isLevel && humanWon) Progress.complete(this.levelIdx, 1);
     }
+  },
+
+  // names and symbols of both sides, as set up on the setup screen
+  reportPlayers() {
+    if (this.mode === "friend") {
+      return [{ color: "black", name: "Player 1", symbol: "●" }, { color: "white", name: "Player 2", symbol: "○" }];
+    }
+    const me = Player.get(), ai = `${OPPONENTS[this.level].name} (AI)`;
+    return ["black", "white"].map((color) => ({
+      color, symbol: color === "black" ? "●" : "○", name: color === this.human ? me.name : ai, ai: color !== this.human,
+    }));
+  },
+
+  // comparison line + one tab per player; picking a tab re-renders stars, grade block and report for that player
+  renderAnalysis(players, analyses, rating, activeColor) {
+    $("modalCompare").innerHTML = players.map((p) => `<b>${escapeHtml(p.name)}</b> ${analyses[p.color].accuracy}%`).join(" · ");
+    const tabs = $("modalTabBar");
+    const show = (color) => {
+      const p = players.find((x) => x.color === color);
+      tabs.innerHTML = players.map((x) => `<button class="tab ${x.color === color ? "active" : ""}" role="tab" aria-selected="${x.color === color}" data-color="${x.color}">
+        <span aria-hidden="true">${x.symbol}</span> ${escapeHtml(x.name)}</button>`).join("");
+      const a = analyses[color];
+      this.renderReport(a, p.name);
+      renderGameRating(a, p.color === this.human ? rating : null, p.name);
+    };
+    tabs.onclick = (e) => { const b = e.target.closest("[data-color]"); if (b) show(b.dataset.color); };
+    $("modalTabs").hidden = false;
+    show(activeColor);
   },
 
   renderReport(a, who) {
     $("modalStars").innerHTML = [1, 2, 3].map((i) => `<span class="${i <= a.stars ? "" : "off"}">★</span>`).join("");
     const label = { missed_win: "Missed win", missed_block: "Missed block", missed_defence: "Missed open three",
                     weak_move: "Could be better", strong_move: "Great move", danger: "Watch out" };
-    const pick = (types) => a.events.filter((e) => types.includes(e.type)).slice(0, 4)
+    // list every event of these types, so the list always matches the counts in the summary line
+    const pick = (types) => a.events.filter((e) => types.includes(e.type))
       .map((e) => `<li><b>Move ${e.move_no} (${e.cell})</b>: ${label[e.type]}. ${e.text}</li>`).join("");
     const good = pick(["strong_move"]), bad = pick(["missed_win", "missed_block", "missed_defence", "weak_move"]);
+    const lost = a.losing_move
+      ? `<div class="rp-lost"><b>The move that lost the game:</b> move ${a.losing_move.move_no} (${a.losing_move.cell}). Playing ${a.losing_move.better} instead would have stopped the five.</div>`
+      : "";
     $("modalReport").innerHTML = `
-      <h4>How ${who} played</h4>
+      <h4>How ${escapeHtml(who)} played</h4>
       <p>${a.your_moves} moves · ${a.strong_moves} great moves · ${a.total_mistakes} mistakes · ${a.dangers} danger moments</p>
+      ${lost}
       ${good ? `<h4>Great moves</h4><ul>${good}</ul>` : ""}
       ${bad ? `<h4>Things to practise</h4><ul>${bad}</ul>` : ""}
       <div class="tip"><b>Tip:</b> ${a.tip}</div>`;
@@ -755,10 +792,14 @@ const Game = {
 
 /* ------------------------------------------------------------------ live coach */
 const Coach = {
+  seq: 0,
+  clear() { this.seq++; $("coachBar").hidden = true; if (Game.view) Game.view.clearCoach(); },
   async judge(board, color, r, c, gen) {
+    const seq = ++this.seq;
     try {
       const d = await api("/api/coach", { board, color, move: [r, c] });
-      if (gen !== Game.gen || currentScreen !== "game") return;
+      // drop stale answers: new game, left the screen, a newer move, or coaching switched off meanwhile
+      if (gen !== Game.gen || currentScreen !== "game" || seq !== this.seq || !$("coachOn").checked) return;
       const icon = "";
       const title = { great: "Great move", good: "Good move", warning: "Careful", mistake: "Mistake" }[d.verdict];
       const who = Game.mode === "friend" ? `${color === "black" ? "Player 1" : "Player 2"} played ${cellName(r, c)}. ` : "";
@@ -773,10 +814,10 @@ const Coach = {
 };
 
 async function smartMatch(size, first) {
-  if (!Player.get() && !Player.guest) await askPlayer();
+  if (!Player.get()) await askPlayer();
   const me = Player.get();
   let d;
-  try { d = await api(`/api/smart-match${me ? `?player=${encodeURIComponent(me.name)}` : ""}`); }
+  try { d = await api(`/api/smart-match?player=${encodeURIComponent(me.name)}`); }
   catch (err) { toast("Couldn't reach the Python server."); return; }
   const o = OPPONENTS[d.level];
   toast(`Smart Match picked ${o.face} ${o.name}. ${d.why}`);
@@ -784,7 +825,7 @@ async function smartMatch(size, first) {
 }
 
 async function startGame(cfg) {
-  if (cfg.mode === "ai" && !Player.get() && !Player.guest) await askPlayer();
+  if (cfg.mode === "ai" && !Player.get()) await askPlayer();
   Game.setup(cfg);
   $("coachBar").hidden = true;
   go("game");
@@ -810,7 +851,6 @@ function avatarHtml(a, name) {
     : `<span class="av-init">${escapeHtml(String(name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`;
 }
 const Player = {
-  guest: false,
   get() { return store.get("gomoku-player", null); },
   set(p) { store.set("gomoku-player", p); renderPlayerChip(); },
   cacheRating(r) { const p = this.get(); if (p && r) { p.rating = r.rating_after; p.title = r.title; p.icon = r.icon; this.set(p); } },
@@ -823,24 +863,27 @@ function askPlayer() {
     const paint = () => { $("avatarPick").innerHTML = AVATARS.map((a) => `<button class="av ${a === avatar ? "active" : ""}" data-av="${a}" role="radio" aria-label="${a}" aria-checked="${a === avatar}">${avatarHtml(a)}</button>`).join(""); };
     paint();
     $("avatarPick").onclick = (e) => { const b = e.target.closest("[data-av]"); if (b) { avatar = b.dataset.av; paint(); } };
+    const setError = (on) => { $("playerError").hidden = !on; $("playerName").classList.toggle("invalid", on); };
+    setError(false);
     $("playerModal").hidden = false; $("playerName").focus();
-    const done = async (save) => {
+    const save = async () => {
       const name = $("playerName").value.trim();
-      if (save && !name) { toast("Enter a name to continue."); $("playerName").focus(); return; }
+      if (!name) { $("playerName").value = ""; setError(true); $("playerName").focus(); return; }
       $("playerModal").hidden = true;
-      if (save) {
-        Player.guest = false;
-        try {
-          const prof = await api("/api/player", { name, avatar });
-          Player.set({ name: prof.name, avatar: prof.avatar, rating: prof.rating, title: prof.title, icon: prof.icon });
-          toast(`Signed in as ${prof.name}. Rating ${prof.rating}.`);
-        } catch (err) { Player.set({ name, avatar }); }
-      } else Player.guest = true;
+      try {
+        const prof = await api("/api/player", { name, avatar });
+        Player.set({ name: prof.name, avatar: prof.avatar, rating: prof.rating, title: prof.title, icon: prof.icon });
+        toast(`Signed in as ${prof.name}. Rating ${prof.rating}.`);
+      } catch (err) { Player.set({ name, avatar }); }
       resolve(Player.get());
     };
-    $("playerSave").onclick = () => done(true);
-    $("playerSkip").onclick = () => done(false);
-    $("playerName").onkeydown = (e) => { if (e.key === "Enter") done(true); };
+    $("playerSave").onclick = save;
+    $("playerName").oninput = () => setError(false);
+    $("playerName").onkeydown = (e) => {
+      if (e.key === "Enter") save();
+      // a name is required, so Escape only closes the box when someone is already signed in
+      else if (e.key === "Escape" && cur) { $("playerModal").hidden = true; resolve(cur); }
+    };
   });
 }
 function renderPlayerChip() {
@@ -858,18 +901,14 @@ function renderGameRating(a, r, who) {
   box.innerHTML = `
     <div class="grade-big g-${gradeClass}" aria-label="Grade ${a.grade}">${a.grade}</div>
     <div class="rating-body">
-      <b>The AI's rating of how ${who} played</b>
+      <b>The AI's rating of how ${escapeHtml(who)} played</b>
       <div class="acc-bar" aria-label="Accuracy ${a.accuracy}%"><i style="width:${a.accuracy}%"></i></div>
       <span>Accuracy <b>${a.accuracy}%</b> · ${a.grade_words}</span>
       ${r ? `<div class="rating-line">Rating ${r.rating_before} → <b>${r.rating_after}</b>
               <span class="${r.rating_change >= 0 ? "up" : "down"}">${r.rating_change >= 0 ? "+" : ""}${r.rating_change}</span>
-              · ${r.title}</div>`
-          : guestRatingHint()}
+              · ${r.title}</div>` : ""}
     </div>`;
   box.hidden = false;
-}
-function guestRatingHint() {
-  return Game.mode === "ai" ? `<div class="rating-line small">Set your name on the home screen to save a rating and appear on the scoreboard.</div>` : "";
 }
 
 function renderSmartNext(sm) {
@@ -1506,7 +1545,7 @@ $("pThemeBtn").onclick = () => openThemes();
 $("themeGrid").onclick = (e) => { const b = e.target.closest("[data-theme]"); if (b) { applyTheme(b.dataset.theme); Sound.click(); } };
 $("showThinking").checked = store.get("gomoku-show-thinking", true);
 $("coachOn").checked = store.get("gomoku-coach", true);
-$("coachOn").onchange = () => { store.set("gomoku-coach", $("coachOn").checked); if (!$("coachOn").checked) $("coachBar").hidden = true; };
+$("coachOn").onchange = () => { store.set("gomoku-coach", $("coachOn").checked); if (!$("coachOn").checked) Coach.clear(); };
 $("showThinking").onchange = () => store.set("gomoku-show-thinking", $("showThinking").checked);
 $("pSoundBtn").onclick = () => setSound(!Sound.on);
 setSound(Sound.on);
